@@ -10,7 +10,7 @@ import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Крошечный сервер только на 127.0.0.1. WebSocket: шлёт позу ~60 раз в секунду.
+ * Крошечный сервер только на 127.0.0.1. WebSocket: шлёт позу ~30 раз в секунду.
  * Обычный GET: отдаёт одну позу (запасной путь, если в экзекуторе нет WebSocket).
  */
 class PoseServer(private val port: Int, private val pose: () -> String) {
@@ -85,7 +85,7 @@ class PoseServer(private val port: Int, private val pose: () -> String) {
                 else out.write(byteArrayOf(0x81.toByte(), 126, (body.size shr 8).toByte(), body.size.toByte()))
                 out.write(body)
                 out.flush()
-                Thread.sleep(16)
+                Thread.sleep(33)
             }
         } finally {
             sockets.decrementAndGet()

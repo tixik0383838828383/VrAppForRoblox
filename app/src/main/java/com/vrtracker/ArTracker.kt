@@ -19,6 +19,7 @@ import com.google.ar.core.TrackingState
 class ArTracker(
     private val ctx: Context,
     private val onPose: (FloatArray) -> Unit,
+    private val wantsFrame: () -> Boolean,
     private val onFrame: (Frame) -> Unit,
     private val onDead: () -> Unit,
 ) : Thread("arcore") {
@@ -94,7 +95,7 @@ class ArTracker(
                     } else {
                         status = "нет слежения (${cam.trackingFailureReason})"
                     }
-                    try {
+                    if (wantsFrame()) try {
                         frame.acquireCameraImage().use { img ->
                             onFrame(Frame.of(img, cam.imageIntrinsics.focalLength[0]))
                         }

@@ -48,6 +48,19 @@ class MainActivity : Activity() {
             stopService(Intent(this, TrackerService::class.java))
         }
         box.addView(mode)
+        val arcore = Button(this)
+        fun arLabel() {
+            arcore.text = if (prefs.getBoolean("arcore", false))
+                "ARCore: включён (ходьба по комнате, нагружает телефон)"
+            else "ARCore: выключен (легче для телефона)"
+        }
+        arLabel()
+        arcore.setOnClickListener {
+            prefs.edit().putBoolean("arcore", !prefs.getBoolean("arcore", false)).apply()
+            arLabel()
+            stopService(Intent(this, TrackerService::class.java))
+        }
+        box.addView(arcore)
         status = TextView(this).apply { textSize = 16f; setPadding(0, 32, 0, 32) }
         box.addView(status)
         box.addView(TextView(this).apply {

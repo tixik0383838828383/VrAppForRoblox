@@ -35,6 +35,7 @@ class Frame(
 class CameraSource(
     private val ctx: Context,
     private val front: Boolean,
+    private val wantsFrame: () -> Boolean,
     private val onFrame: (Frame, Int) -> Unit,
 ) {
     @Volatile var status = "запуск…"
@@ -60,7 +61,7 @@ class CameraSource(
                 try {
                     r.acquireLatestImage()?.use {
                         status = "работает"
-                        onFrame(Frame.of(it, focal), sensor)
+                        if (wantsFrame()) onFrame(Frame.of(it, focal), sensor)
                     }
                 } catch (_: Exception) {
                 }

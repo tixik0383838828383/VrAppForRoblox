@@ -90,14 +90,15 @@ class TrackerService : Service(), SensorEventListener {
             if (p == null) 0f else if (stand) -p.pitch else p.pitch
         }
         vision = v
-        if (stand) {
+        val useAr = !stand && getSharedPreferences("s", MODE_PRIVATE).getBoolean("arcore", false)
+        if (!useAr) {
             startCamera()
         } else {
             ar = ArTracker(applicationContext, { m ->
                 // m: столбцы = вправо, вверх, назад, позиция (мир ARCore, Y вверх)
                 arPose = pose(m[0], m[1], m[2], m[4], m[5], m[6], -m[8], -m[9], -m[10], m[12], m[13], m[14])
                 arTime = SystemClock.elapsedRealtime()
-            }, { v.submit(it, rotationDegrees(90, false)) }, { handler.post { if (server != null) startCamera() } })
+            }, v::wants, { v.submit(it, rotationDegrees(90, false)) }, { handler.post { if (server != null) startCamera() } })
                 .also { it.start() }
         }
         server = PoseServer(PORT, ::json).also { it.start() }
@@ -116,7 +117,7 @@ class TrackerService : Service(), SensorEventListener {
     private fun startCamera() {
         val v = vision ?: return
         camera?.stop()
-        camera = CameraSource(applicationContext, stand) { frame, sensor ->
+        camera = CameraSource(applicationContext, stand, v::wants) { frame, sensor ->
             v.submit(frame, rotationDegrees(sensor, stand))
         }.also { it.start() }
     }
@@ -194,7 +195,7 @@ class TrackerService : Service(), SensorEventListener {
             overlay?.text = if (stand) "VR тело: ${vision?.seen}" else "VR: $turn | ${vision?.seen}"
             status = buildString {
                 append("Источник: ").append(if (p == null) "нет данных" else src)
-                if (!stand) append("\nARCore: ").append(ar?.status)
+                if (!stand) append("\nARCore: ").append(ar?.status ?: "выключен")
                 append("\nКамера: ").append(camera?.status ?: "от ARCore")
                 append("\nСкелет: ").append(vision?.seen)
                 append("\nСкрипт: WebSocket ").append(s.sockets.get()).append(", запросов ").append(s.requests.get())
