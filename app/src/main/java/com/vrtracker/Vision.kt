@@ -3,6 +3,8 @@ package com.vrtracker
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
@@ -37,8 +39,31 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
     private val streak = IntArray(2)
     @Volatile private var lastStart = 0L
 
-    /** Пора ли брать кадр: не чаще ~12 раз в секунду, чтобы игре хватало процессора. */
-    fun wants() = !closed && !busy.get() && SystemClock.elapsedRealtime() - lastStart >= 80
+    private val prefs = ctx.getSharedPreferences("s", Context.MODE_PRIVATE)
+    private val swap = prefs.getBoolean("swap", false)
+    private val baseInterval = longArrayOf(125, 80, 50)[prefs.getInt("load", 0).coerceIn(0, 2)]
+    private val power = ctx.getSystemService(PowerManager::class.java)
+    @Volatile private var emptySince = 0L
+    private var cost = 0L
+    private var lastX = floatArrayOf(-1f, -1f)
+    private var lastSeenAt = LongArray(2)
+
+    @Volatile var heat = ""
+        private set
+
+    /** Пора ли брать кадр. Греется телефон или рук не видно: берём реже. */
+    fun wants(): Boolean {
+        if (closed || busy.get()) return false
+        val now = SystemClock.elapsedRealtime()
+        var interval = baseInterval
+        val thermal = if (Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else 0
+        if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) { interval *= 3; heat = " · перегрев" }
+        else if (thermal >= PowerManager.THERMAL_STATUS_MODERATE) { interval *= 2; heat = " · греется" }
+        else heat = ""
+        if (emptySince != 0L && now - emptySince > 3000) interval = max(interval, 300L)
+        // распознавание не должно занимать больше половины времени
+        return now - lastStart >= max(interval, cost * 2)
+    }
 
     /** Кусок JSON (начинается с запятой) или пусто, если данные устарели. */
     fun json() = if (SystemClock.elapsedRealtime() - resultTime < 400) result else ""
@@ -50,6 +75,7 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
             try {
                 val image = BitmapImageBuilder(upright(f, rotation)).build()
                 if (body) detectBody(image) else detectHands(image, f, rotation)
+                cost = SystemClock.elapsedRealtime() - lastStart
             } catch (e: Throwable) {
                 seen = "ошибка: ${e.message ?: e.javaClass.simpleName}"
             } finally {
@@ -65,13 +91,14 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
     }
 
     private fun upright(f: Frame, rotation: Int): Bitmap {
-        // берём каждый второй пиксель: в 4 раза меньше работы
-        val w = f.w / 2
-        val h = f.h / 2
+        // большие кадры (от ARCore) уменьшаем вдвое
+        val step = if (f.w > 400) 2 else 1
+        val w = f.w / step
+        val h = f.h / step
         val px = IntArray(w * h)
         for (row in 0 until h) for (col in 0 until w) {
-            val x = col * 2
-            val y = row * 2
+            val x = col * step
+            val y = row * step
             val l = f.y[y * f.yRow + x].toInt() and 0xFF
             val i = (y shr 1) * f.uvRow + (x shr 1) * f.uvPix
             val u = (f.u[i].toInt() and 0xFF) - 128
@@ -102,6 +129,7 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
             .setNumPoses(1)
             .build()).also { pose = it }
         val r = model.detectForVideo(image, SystemClock.uptimeMillis())
+        emptySince = if (r.worldLandmarks().isEmpty()) emptySince.takeIf { it != 0L } ?: SystemClock.elapsedRealtime() else 0L
         if (r.worldLandmarks().isEmpty()) {
             seen = "человека не видно"
             return
@@ -113,12 +141,14 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
         val out = StringBuilder(",\"body\":{")
         var visible = 0
         for ((n, i) in intArrayOf(0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28).withIndex()) {
-            val p = world[i]
-            val inside = screen[i].x() in 0f..1f && screen[i].y() in 0f..1f
-            val vis = if (inside) screen[i].visibility().orElse(0f) else 0f
+            // «поменять руки»: зеркалим тело, левые точки берём у правых
+            val src = if (!swap || i == 0) i else if (i % 2 == 1) i + 1 else i - 1
+            val p = world[src]
+            val inside = screen[src].x() in 0f..1f && screen[src].y() in 0f..1f
+            val vis = if (inside) screen[src].visibility().orElse(0f) else 0f
             if (vis > 0.5f) visible++
             // оси человека: x вправо, y вверх, -z вперёд (к камере), с поправкой на наклон телефона
-            val x = -p.x()
+            val x = if (swap) p.x() else -p.x()
             val y = -p.y() * c + p.z() * s
             val z = p.y() * s + p.z() * c
             if (n > 0) out.append(',')
@@ -140,6 +170,8 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
         val r = model.detectForVideo(image, SystemClock.uptimeMillis())
         val found = r.landmarks().size
         seen = "рук: $found"
+        val now = SystemClock.elapsedRealtime()
+        emptySince = if (found == 0) emptySince.takeIf { it != 0L } ?: now else 0L
         val w = if (rotation % 180 == 0) f.w else f.h
         val h = if (rotation % 180 == 0) f.h else f.w
         val order = (0 until found).sortedBy { r.landmarks()[it][0].x() }
@@ -149,13 +181,18 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
         for ((n, i) in order.withIndex()) {
             val p = r.landmarks()[i]
             val wl = r.worldLandmarks()[i]
-            val left = when {
-                found >= 2 -> n == 0
-                p[0].x() < 0.3f -> true
-                p[0].x() > 0.7f -> false
-                // задняя камера не зеркальная, метки MediaPipe наоборот
-                else -> r.handedness()[i].firstOrNull()?.categoryName() == "Right"
+            // сторона по положению в кадре; одна рука, переехавшая через середину, сторону не меняет
+            val at = p[0].x()
+            val near = (0..1).filter { now - lastSeenAt[it] < 600 && kotlin.math.abs(at - lastX[it]) < 0.25f }
+                .minByOrNull { kotlin.math.abs(at - lastX[it]) }
+            val here = when {
+                found >= 2 -> if (n == 0) 0 else 1
+                near != null -> near
+                else -> if (at < 0.5f) 0 else 1
             }
+            lastX[here] = at
+            lastSeenAt[here] = now
+            val left = (here == 0) != swap
             fun px(a: Int, b: Int) = hypot((p[a].x() - p[b].x()) * w, (p[a].y() - p[b].y()) * h)
             fun dist(a: Int, b: Int): Float {
                 val dx = wl[a].x() - wl[b].x()

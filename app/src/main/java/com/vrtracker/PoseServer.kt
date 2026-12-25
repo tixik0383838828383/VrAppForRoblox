@@ -10,7 +10,7 @@ import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Крошечный сервер только на 127.0.0.1. WebSocket: шлёт позу ~30 раз в секунду.
+ * Крошечный сервер только на 127.0.0.1. WebSocket: шлёт позу до 25 раз в секунду.
  * Обычный GET: отдаёт одну позу (запасной путь, если в экзекуторе нет WebSocket).
  */
 class PoseServer(private val port: Int, private val pose: () -> String) {
@@ -45,6 +45,7 @@ class PoseServer(private val port: Int, private val pose: () -> String) {
         try {
             c.use { sock ->
                 sock.tcpNoDelay = true
+                sock.sendBufferSize = 4096 // старые позы не должны копиться
                 sock.soTimeout = 3000
                 val input = BufferedInputStream(sock.getInputStream())
                 val head = StringBuilder()
@@ -79,13 +80,24 @@ class PoseServer(private val port: Int, private val pose: () -> String) {
         out.flush()
         sockets.incrementAndGet()
         try {
+            var last = ""
+            var sentAt = 0L
             while (running) {
-                val body = pose().toByteArray() // всегда короче 65536 байт
+                val text = pose()
+                val now = System.nanoTime()
+                // одинаковое повторяем редко, чтобы в игре не копилась очередь
+                if (text == last && now - sentAt < 200_000_000L) {
+                    Thread.sleep(40)
+                    continue
+                }
+                last = text
+                sentAt = now
+                val body = text.toByteArray() // всегда короче 65536 байт
                 if (body.size < 126) out.write(byteArrayOf(0x81.toByte(), body.size.toByte()))
                 else out.write(byteArrayOf(0x81.toByte(), 126, (body.size shr 8).toByte(), body.size.toByte()))
                 out.write(body)
                 out.flush()
-                Thread.sleep(33)
+                Thread.sleep(40)
             }
         } finally {
             sockets.decrementAndGet()

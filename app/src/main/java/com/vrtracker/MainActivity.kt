@@ -61,13 +61,29 @@ class MainActivity : Activity() {
             stopService(Intent(this, TrackerService::class.java))
         }
         box.addView(arcore)
+        fun restartButton(label: () -> String, change: () -> Unit) {
+            val b = Button(this)
+            b.text = label()
+            b.setOnClickListener {
+                change()
+                b.text = label()
+                stopService(Intent(this, TrackerService::class.java))
+            }
+            box.addView(b)
+        }
+        restartButton({
+            "Нагрузка: " + listOf("низкая (прохладнее)", "средняя", "высокая (плавнее, греется)")[prefs.getInt("load", 0)]
+        }) { prefs.edit().putInt("load", (prefs.getInt("load", 0) + 1) % 3).apply() }
+        restartButton({
+            if (prefs.getBoolean("swap", false)) "Руки: поменяны местами" else "Руки: обычные"
+        }) { prefs.edit().putBoolean("swap", !prefs.getBoolean("swap", false)).apply() }
         status = TextView(this).apply { textSize = 16f; setPadding(0, 32, 0, 32) }
         box.addView(status)
         box.addView(TextView(this).apply {
             text = "1. Разреши значок поверх игры.\n2. Нажми «Старт», разреши камеру.\n" +
                 "3. Открой Roblox, запусти мувсет Sub Rosa VR и нажми «VR».\n" +
                 "4. Значок внизу показывает углы поворота и что видит камера.\n" +
-                "После смены режима снова нажми «Старт»."
+                "После любой настройки снова нажми «Старт»."
         })
         setContentView(ScrollView(this).apply { addView(box) })
     }

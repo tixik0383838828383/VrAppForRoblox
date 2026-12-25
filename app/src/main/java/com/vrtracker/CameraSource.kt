@@ -7,6 +7,7 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
@@ -41,7 +42,7 @@ class CameraSource(
     @Volatile var status = "запуск…"
     private val thread = HandlerThread("camera").also { it.start() }
     private val handler = Handler(thread.looper)
-    private val reader = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 3)
+    private val reader = ImageReader.newInstance(320, 240, ImageFormat.YUV_420_888, 3)
     private var device: CameraDevice? = null
     @Volatile private var closed = false
 
@@ -55,7 +56,10 @@ class CameraSource(
             val sensor = info.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
             val mm = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: 4.5f
             val width = info.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width ?: 6.4f
-            val focal = mm / width * 640
+            val focal = mm / width * 320
+            // камера на 15 кадрах греется меньше, чем на 30
+            val fps = info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                ?.filter { it.upper >= 15 }?.minByOrNull { it.upper * 100 + it.lower }
 
             reader.setOnImageAvailableListener({ r ->
                 try {
@@ -73,6 +77,7 @@ class CameraSource(
                     device = camera
                     val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
                     request.addTarget(reader.surface)
+                    if (fps != null) request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps)
                     @Suppress("DEPRECATION")
                     camera.createCaptureSession(listOf(reader.surface), object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(session: CameraCaptureSession) {

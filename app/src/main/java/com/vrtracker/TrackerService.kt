@@ -139,7 +139,7 @@ class TrackerService : Service(), SensorEventListener {
         if (stand) return "{\"ok\":true,\"mode\":\"stand\",\"src\":\"body\",\"yaw\":0,\"pitch\":0,\"roll\":0,\"x\":0,\"y\":0,\"z\":0$seen}"
         if (p == null) return "{\"ok\":false}"
         return String.format(Locale.US,
-            "{\"ok\":true,\"mode\":\"head\",\"src\":\"%s\",\"yaw\":%.4f,\"pitch\":%.4f,\"roll\":%.4f,\"x\":%.4f,\"y\":%.4f,\"z\":%.4f",
+            "{\"ok\":true,\"mode\":\"head\",\"src\":\"%s\",\"yaw\":%.3f,\"pitch\":%.3f,\"roll\":%.3f,\"x\":%.3f,\"y\":%.3f,\"z\":%.3f",
             src, p.yaw, p.pitch, p.roll, p.x, p.y, p.z) + seen + "}"
     }
 
@@ -192,7 +192,7 @@ class TrackerService : Service(), SensorEventListener {
             val turn = if (p == null) "нет данных" else String.format(Locale.US, "%s %d° %d°",
                 if (src == "arcore") "ARCore" else "гироскоп",
                 Math.toDegrees(p.yaw.toDouble()).toInt(), Math.toDegrees(p.pitch.toDouble()).toInt())
-            overlay?.text = if (stand) "VR тело: ${vision?.seen}" else "VR: $turn | ${vision?.seen}"
+            overlay?.text = if (stand) "VR тело: ${vision?.seen}${vision?.heat}" else "VR: $turn | ${vision?.seen}${vision?.heat}"
             status = buildString {
                 append("Источник: ").append(if (p == null) "нет данных" else src)
                 if (!stand) append("\nARCore: ").append(ar?.status ?: "выключен")
