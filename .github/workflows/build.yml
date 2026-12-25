@@ -20,6 +20,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
+      - name: Download MediaPipe models
+        run: |
+          mkdir -p app/src/main/assets
+          base=https://storage.googleapis.com/mediapipe-models
+          curl -fL -o app/src/main/assets/hand_landmarker.task $base/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+          curl -fL -o app/src/main/assets/pose_landmarker.task $base/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
       - name: Publish APK as a release

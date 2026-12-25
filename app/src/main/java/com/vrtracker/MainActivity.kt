@@ -34,12 +34,27 @@ class MainActivity : Activity() {
         button("Разрешить значок поверх игры") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
+        val prefs = getSharedPreferences("s", MODE_PRIVATE)
+        val mode = Button(this)
+        fun label() {
+            mode.text = if (prefs.getBoolean("stand", false))
+                "Режим: телефон стоит напротив (всё тело, фронтальная камера)"
+            else "Режим: телефон на голове (поворот и руки)"
+        }
+        label()
+        mode.setOnClickListener {
+            prefs.edit().putBoolean("stand", !prefs.getBoolean("stand", false)).apply()
+            label()
+            stopService(Intent(this, TrackerService::class.java))
+        }
+        box.addView(mode)
         status = TextView(this).apply { textSize = 16f; setPadding(0, 32, 0, 32) }
         box.addView(status)
         box.addView(TextView(this).apply {
             text = "1. Разреши значок поверх игры.\n2. Нажми «Старт», разреши камеру.\n" +
-                "3. Открой Roblox, запусти мувсет Sub Rosa VR и нажми «Head VR».\n" +
-                "4. Значок внизу покажет, что работает: ARCore или гироскоп."
+                "3. Открой Roblox, запусти мувсет Sub Rosa VR и нажми «VR».\n" +
+                "4. Значок внизу показывает углы поворота и что видит камера.\n" +
+                "После смены режима снова нажми «Старт»."
         })
         setContentView(ScrollView(this).apply { addView(box) })
     }

@@ -44,6 +44,9 @@ class TrackerService : Service(), SensorEventListener {
 
     private var server: PoseServer? = null
     private var ar: ArTracker? = null
+    private var camera: CameraSource? = null
+    private var vision: Vision? = null
+    private var stand = false
     private var wake: PowerManager.WakeLock? = null
     private var overlay: TextView? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -80,15 +83,42 @@ class TrackerService : Service(), SensorEventListener {
         sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)?.let {
             sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
-        ar = ArTracker(applicationContext) { m ->
-            // m: столбцы = вправо, вверх, назад, позиция (мир ARCore, Y вверх)
-            arPose = pose(m[0], m[1], m[2], m[4], m[5], m[6], -m[8], -m[9], -m[10], m[12], m[13], m[14])
-            arTime = SystemClock.elapsedRealtime()
-        }.also { it.start() }
+        stand = getSharedPreferences("s", MODE_PRIVATE).getBoolean("stand", false)
+        val v = Vision(applicationContext, stand) {
+            val p = gyroPose
+            // наклон камеры: у фронтальной знак обратный
+            if (p == null) 0f else if (stand) -p.pitch else p.pitch
+        }
+        vision = v
+        if (stand) {
+            startCamera()
+        } else {
+            ar = ArTracker(applicationContext, { m ->
+                // m: столбцы = вправо, вверх, назад, позиция (мир ARCore, Y вверх)
+                arPose = pose(m[0], m[1], m[2], m[4], m[5], m[6], -m[8], -m[9], -m[10], m[12], m[13], m[14])
+                arTime = SystemClock.elapsedRealtime()
+            }, { v.submit(it, rotationDegrees(90, false)) }, { handler.post { if (server != null) startCamera() } })
+                .also { it.start() }
+        }
         server = PoseServer(PORT, ::json).also { it.start() }
         showOverlay()
         handler.post(refresh)
         return START_NOT_STICKY
+    }
+
+    private fun displayDegrees() =
+        getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).rotation * 90
+
+    /** На сколько градусов повернуть кадр сенсора, чтобы он стоял «как на экране». */
+    private fun rotationDegrees(sensor: Int, front: Boolean) =
+        if (front) (sensor + displayDegrees()) % 360 else (sensor - displayDegrees() + 360) % 360
+
+    private fun startCamera() {
+        val v = vision ?: return
+        camera?.stop()
+        camera = CameraSource(applicationContext, stand) { frame, sensor ->
+            v.submit(frame, rotationDegrees(sensor, stand))
+        }.also { it.start() }
     }
 
     private fun pose(rx: Float, ry: Float, rz: Float, ux: Float, uy: Float, uz: Float,
@@ -104,10 +134,12 @@ class TrackerService : Service(), SensorEventListener {
 
     private fun json(): String {
         val (src, p) = current()
+        val seen = vision?.json() ?: ""
+        if (stand) return "{\"ok\":true,\"mode\":\"stand\",\"src\":\"body\",\"yaw\":0,\"pitch\":0,\"roll\":0,\"x\":0,\"y\":0,\"z\":0$seen}"
         if (p == null) return "{\"ok\":false}"
         return String.format(Locale.US,
-            "{\"ok\":true,\"src\":\"%s\",\"yaw\":%.4f,\"pitch\":%.4f,\"roll\":%.4f,\"x\":%.4f,\"y\":%.4f,\"z\":%.4f}",
-            src, p.yaw, p.pitch, p.roll, p.x, p.y, p.z)
+            "{\"ok\":true,\"mode\":\"head\",\"src\":\"%s\",\"yaw\":%.4f,\"pitch\":%.4f,\"roll\":%.4f,\"x\":%.4f,\"y\":%.4f,\"z\":%.4f",
+            src, p.yaw, p.pitch, p.roll, p.x, p.y, p.z) + seen + "}"
     }
 
     override fun onSensorChanged(e: SensorEvent) {
@@ -155,10 +187,16 @@ class TrackerService : Service(), SensorEventListener {
         override fun run() {
             val (src, p) = current()
             val s = server ?: return
-            overlay?.text = if (p == null) "VR: нет данных" else if (src == "arcore") "VR: ARCore" else "VR: гироскоп"
+            // цифры на значке показывают, жив ли поворот в самом приложении
+            val turn = if (p == null) "нет данных" else String.format(Locale.US, "%s %d° %d°",
+                if (src == "arcore") "ARCore" else "гироскоп",
+                Math.toDegrees(p.yaw.toDouble()).toInt(), Math.toDegrees(p.pitch.toDouble()).toInt())
+            overlay?.text = if (stand) "VR тело: ${vision?.seen}" else "VR: $turn | ${vision?.seen}"
             status = buildString {
                 append("Источник: ").append(if (p == null) "нет данных" else src)
-                append("\nARCore: ").append(ar?.status)
+                if (!stand) append("\nARCore: ").append(ar?.status)
+                append("\nКамера: ").append(camera?.status ?: "от ARCore")
+                append("\nСкелет: ").append(vision?.seen)
                 append("\nСкрипт: WebSocket ").append(s.sockets.get()).append(", запросов ").append(s.requests.get())
                 if (s.error.isNotEmpty()) append("\n").append(s.error)
             }
@@ -172,6 +210,8 @@ class TrackerService : Service(), SensorEventListener {
         server?.stop()
         server = null
         ar?.shutdown()
+        camera?.stop()
+        vision?.close()
         overlay?.let { (getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(it) }
         wake?.let { if (it.isHeld) it.release() }
         status = "остановлен"

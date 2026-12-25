@@ -6,6 +6,7 @@ import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import android.os.SystemClock
 import android.view.Display
 import com.google.ar.core.Config
 import com.google.ar.core.Session
@@ -15,7 +16,12 @@ import com.google.ar.core.TrackingState
  * ARCore без экрана: свой поток с невидимым EGL-контекстом. Работает ли это, пока на экране
  * другое приложение, зависит от телефона — статус показывается пользователю.
  */
-class ArTracker(private val ctx: Context, private val onPose: (FloatArray) -> Unit) : Thread("arcore") {
+class ArTracker(
+    private val ctx: Context,
+    private val onPose: (FloatArray) -> Unit,
+    private val onFrame: (Frame) -> Unit,
+    private val onDead: () -> Unit,
+) : Thread("arcore") {
     @Volatile private var running = true
     @Volatile var status = "запуск…"
 
@@ -57,18 +63,43 @@ class ArTracker(private val ctx: Context, private val onPose: (FloatArray) -> Un
                 .getDisplay(Display.DEFAULT_DISPLAY)
             val m = FloatArray(16)
             var failures = 0
+            var lastStamp = 0L
+            var lastFresh = SystemClock.elapsedRealtime()
+            val previous = FloatArray(16)
             while (running) {
+                // в фоне ARCore может молча отдавать один и тот же старый кадр
+                if (SystemClock.elapsedRealtime() - lastFresh > 2500) {
+                    status = "камера ARCore остановилась, перешли на обычную камеру"
+                    break
+                }
                 try {
                     s.setDisplayGeometry(display.rotation, 1280, 720)
-                    val cam = s.update().camera
+                    val frame = s.update()
+                    val cam = frame.camera
                     failures = 0
+                    if (frame.timestamp == lastStamp) {
+                        sleep(10)
+                        continue
+                    }
+                    lastStamp = frame.timestamp
+                    lastFresh = SystemClock.elapsedRealtime()
                     if (cam.trackingState == TrackingState.TRACKING) {
                         cam.displayOrientedPose.toMatrix(m, 0)
-                        onPose(m)
+                        // живой трекер всегда чуть дрожит; замершая поза = нет данных
+                        if (!m.contentEquals(previous)) {
+                            m.copyInto(previous)
+                            onPose(m)
+                        }
                         status = "следит"
                     } else {
                         status = "нет слежения (${cam.trackingFailureReason})"
-                        sleep(10)
+                    }
+                    try {
+                        frame.acquireCameraImage().use { img ->
+                            onFrame(Frame.of(img, cam.imageIntrinsics.focalLength[0]))
+                        }
+                    } catch (_: Exception) {
+                        // кадр ещё не готов
                     }
                 } catch (e: Exception) {
                     status = "ошибка: ${e.javaClass.simpleName}"
@@ -84,6 +115,7 @@ class ArTracker(private val ctx: Context, private val onPose: (FloatArray) -> Un
         } finally {
             try { session?.pause(); session?.close() } catch (_: Throwable) {}
             EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+            if (running) onDead()
         }
     }
 }
