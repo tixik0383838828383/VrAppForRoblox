@@ -1,0 +1,83 @@
+package com.vrtracker
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.google.ar.core.ArCoreApk
+
+class MainActivity : Activity() {
+    private lateinit var status: TextView
+    private val handler = Handler(Looper.getMainLooper())
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 48, 48, 48)
+        }
+        fun button(text: String, action: () -> Unit) {
+            box.addView(Button(this).apply { this.text = text; setOnClickListener { action() } })
+        }
+        button("Старт") { start() }
+        button("Стоп") { stopService(Intent(this, TrackerService::class.java)) }
+        button("Разрешить значок поверх игры") {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }
+        status = TextView(this).apply { textSize = 16f; setPadding(0, 32, 0, 32) }
+        box.addView(status)
+        box.addView(TextView(this).apply {
+            text = "1. Разреши значок поверх игры.\n2. Нажми «Старт», разреши камеру.\n" +
+                "3. Открой Roblox, запусти мувсет Sub Rosa VR и нажми «Head VR».\n" +
+                "4. Значок внизу покажет, что работает: ARCore или гироскоп."
+        })
+        setContentView(ScrollView(this).apply { addView(box) })
+    }
+
+    private fun start() {
+        val need = mutableListOf(Manifest.permission.CAMERA)
+        if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = need.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(missing.toTypedArray(), 1)
+            return
+        }
+        try {
+            if (ArCoreApk.getInstance().requestInstall(this, true) == ArCoreApk.InstallStatus.INSTALL_REQUESTED) return
+        } catch (_: Exception) {
+            // без ARCore останется гироскоп
+        }
+        startForegroundService(Intent(this, TrackerService::class.java))
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) start()
+    }
+
+    private val refresh = object : Runnable {
+        override fun run() {
+            status.text = TrackerService.status
+            handler.postDelayed(this, 500)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        handler.post(refresh)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(refresh)
+        super.onPause()
+    }
+}
