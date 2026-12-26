@@ -60,9 +60,11 @@ class CameraSource(
             val mm = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: 4.5f
             val width = info.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width ?: 6.4f
             val focal = mm / width * 320
-            // камера на 15 кадрах греется меньше, чем на 30
+            // камера не быстрее, чем нужно: так она меньше греется
+            val want = ctx.getSharedPreferences("s", Context.MODE_PRIVATE).getInt("fps", 12)
+            val need = if (want <= 15) 15 else 30
             val fps = info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-                ?.filter { it.upper >= 15 }?.minByOrNull { it.upper * 100 + it.lower }
+                ?.filter { it.upper >= need }?.minByOrNull { it.upper * 100 + it.lower }
 
             reader.setOnImageAvailableListener({ r ->
                 try {

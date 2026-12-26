@@ -236,12 +236,12 @@ class TrackerService : Service(), SensorEventListener {
             val turn = if (p == null) "нет данных" else String.format(Locale.US, "%s %d° %d°",
                 if (src == "arcore") "ARCore" else "гироскоп",
                 Math.toDegrees(p.yaw.toDouble()).toInt(), Math.toDegrees(p.pitch.toDouble()).toInt())
-            overlay?.text = if (stand) "VR тело: ${vision?.seen}${vision?.heat}" else "VR: $turn | ${vision?.seen}${vision?.heat}"
+            overlay?.text = if (stand) "VR тело: ${vision?.seen}${vision?.rate}${vision?.heat}" else "VR: $turn | ${vision?.seen}${vision?.rate}${vision?.heat}"
             status = buildString {
                 append("Источник: ").append(if (p == null) "нет данных" else src)
                 if (!stand) append("\nARCore: ").append(ar?.status ?: "выключен")
                 append("\nКамера: ").append(camera?.status ?: "от ARCore")
-                append("\nСкелет: ").append(vision?.seen)
+                append("\nСкелет: ").append(vision?.seen).append(vision?.rate)
                 append("\nСкрипт: WebSocket ").append(s.sockets.get()).append(", запросов ").append(s.requests.get())
                 if (s.error.isNotEmpty()) append("\n").append(s.error)
             }

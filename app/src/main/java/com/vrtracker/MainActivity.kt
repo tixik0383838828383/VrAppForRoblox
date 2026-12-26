@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import com.google.ar.core.ArCoreApk
 
@@ -71,9 +72,25 @@ class MainActivity : Activity() {
             }
             box.addView(b)
         }
-        restartButton({
-            "Нагрузка: " + listOf("низкая (прохладнее)", "средняя", "высокая (плавнее, греется)")[prefs.getInt("load", 0)]
-        }) { prefs.edit().putInt("load", (prefs.getInt("load", 0) + 1) % 3).apply() }
+        val fpsText = TextView(this).apply { textSize = 16f; setPadding(16, 24, 16, 0) }
+        fun fpsLabel(v: Int) {
+            fpsText.text = "Кадров в секунду для рук и тела: $v (больше: плавнее, но греется)"
+        }
+        val bar = SeekBar(this)
+        bar.max = 25
+        bar.progress = prefs.getInt("fps", 12) - 5
+        fpsLabel(bar.progress + 5)
+        bar.setPadding(48, 24, 48, 24)
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) = fpsLabel(p + 5)
+            override fun onStartTrackingTouch(s: SeekBar) {}
+            override fun onStopTrackingTouch(s: SeekBar) {
+                prefs.edit().putInt("fps", s.progress + 5).apply()
+                stopService(Intent(this@MainActivity, TrackerService::class.java))
+            }
+        })
+        box.addView(fpsText)
+        box.addView(bar)
         restartButton({
             if (prefs.getBoolean("swap", false)) "Руки: поменяны местами" else "Руки: обычные"
         }) { prefs.edit().putBoolean("swap", !prefs.getBoolean("swap", false)).apply() }

@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -41,10 +42,17 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
 
     private val prefs = ctx.getSharedPreferences("s", Context.MODE_PRIVATE)
     private val swap = prefs.getBoolean("swap", false)
-    private val baseInterval = longArrayOf(125, 80, 50)[prefs.getInt("load", 0).coerceIn(0, 2)]
+    private val baseInterval = 1000L / prefs.getInt("fps", 12).coerceIn(5, 30)
+    private var due = 0L
+    private var done = 0
+    private var countFrom = 0L
+
+    /** Сколько кадров в секунду распознаётся на самом деле. */
+    @Volatile var rate = ""
+        private set
     private val power = ctx.getSystemService(PowerManager::class.java)
     @Volatile private var emptySince = 0L
-    private var cost = 0L
+    private var interval = 80L
     private var lastX = floatArrayOf(-1f, -1f)
     private var lastSeenAt = LongArray(2)
 
@@ -61,8 +69,8 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
         else if (thermal >= PowerManager.THERMAL_STATUS_MODERATE) { interval *= 2; heat = " · греется" }
         else heat = ""
         if (emptySince != 0L && now - emptySince > 3000) interval = max(interval, 300L)
-        // распознавание не должно занимать больше половины времени
-        return now - lastStart >= max(interval, cost * 2)
+        this.interval = interval
+        return now >= due
     }
 
     /** Распознавание зависло и само уже не вернётся. */
@@ -74,11 +82,19 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
     fun submit(f: Frame, rotation: Int) {
         if (!wants() || !busy.compareAndSet(false, true)) return
         lastStart = SystemClock.elapsedRealtime()
+        // по расписанию, а не «не раньше чем через»: иначе из-за шага камеры выходит меньше заданного
+        due = max(due + interval, lastStart - interval / 2)
         worker.execute {
             try {
                 val image = BitmapImageBuilder(upright(f, rotation)).build()
                 if (body) detectBody(image) else detectHands(image, f, rotation)
-                cost = SystemClock.elapsedRealtime() - lastStart
+                val now = SystemClock.elapsedRealtime()
+                done++
+                if (now - countFrom >= 2000) {
+                    if (countFrom != 0L) rate = " · ${(done * 1000f / (now - countFrom)).roundToInt()} к/с"
+                    countFrom = now
+                    done = 0
+                }
             } catch (e: Throwable) {
                 seen = "ошибка: ${e.message ?: e.javaClass.simpleName}"
             } finally {
