@@ -12,6 +12,7 @@ import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 
 /** Копия кадра YUV_420_888. focal — фокусное расстояние в пикселях. */
 class Frame(
@@ -45,6 +46,8 @@ class CameraSource(
     private val reader = ImageReader.newInstance(320, 240, ImageFormat.YUV_420_888, 3)
     private var device: CameraDevice? = null
     @Volatile private var closed = false
+    @Volatile var lastFrame = SystemClock.elapsedRealtime()
+        private set
 
     @SuppressLint("MissingPermission")
     fun start() {
@@ -65,6 +68,7 @@ class CameraSource(
                 try {
                     r.acquireLatestImage()?.use {
                         status = "работает"
+                        lastFrame = SystemClock.elapsedRealtime()
                         if (wantsFrame()) onFrame(Frame.of(it, focal), sensor)
                     }
                 } catch (_: Exception) {

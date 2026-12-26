@@ -47,6 +47,10 @@ class TrackerService : Service(), SensorEventListener {
     private var camera: CameraSource? = null
     private var vision: Vision? = null
     private var stand = false
+    private var lastTick = 0L
+    private var cameraRestarted = 0L
+    @Volatile private var sensorTime = 0L
+    private var lastProblem = ""
     private var wake: PowerManager.WakeLock? = null
     private var overlay: TextView? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -84,11 +88,11 @@ class TrackerService : Service(), SensorEventListener {
             sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
         stand = getSharedPreferences("s", MODE_PRIVATE).getBoolean("stand", false)
-        val v = Vision(applicationContext, stand) {
-            val p = gyroPose
-            // наклон камеры: у фронтальной знак обратный
-            if (p == null) 0f else if (stand) -p.pitch else p.pitch
-        }
+        val prefs = getSharedPreferences("s", MODE_PRIVATE)
+        if (prefs.getBoolean("running", false)) Journal.add(this, "прошлый раз система убила приложение")
+        prefs.edit().putBoolean("running", true).apply()
+        Journal.add(this, "старт")
+        val v = newVision()
         vision = v
         val useAr = !stand && getSharedPreferences("s", MODE_PRIVATE).getBoolean("arcore", false)
         if (!useAr) {
@@ -98,7 +102,7 @@ class TrackerService : Service(), SensorEventListener {
                 // m: столбцы = вправо, вверх, назад, позиция (мир ARCore, Y вверх)
                 arPose = pose(m[0], m[1], m[2], m[4], m[5], m[6], -m[8], -m[9], -m[10], m[12], m[13], m[14])
                 arTime = SystemClock.elapsedRealtime()
-            }, v::wants, { v.submit(it, rotationDegrees(90, false)) }, { handler.post { if (server != null) startCamera() } })
+            }, { vision?.wants() == true }, { vision?.submit(it, rotationDegrees(90, false)) }, { handler.post { if (server != null) startCamera() } })
                 .also { it.start() }
         }
         server = PoseServer(PORT, ::json).also { it.start() }
@@ -114,12 +118,50 @@ class TrackerService : Service(), SensorEventListener {
     private fun rotationDegrees(sensor: Int, front: Boolean) =
         if (front) (sensor + displayDegrees()) % 360 else (sensor - displayDegrees() + 360) % 360
 
+    private fun newVision() = Vision(applicationContext, stand) {
+        val p = gyroPose
+        // наклон камеры: у фронтальной знак обратный
+        if (p == null) 0f else if (stand) -p.pitch else p.pitch
+    }
+
     private fun startCamera() {
-        val v = vision ?: return
         camera?.stop()
-        camera = CameraSource(applicationContext, stand, v::wants) { frame, sensor ->
-            v.submit(frame, rotationDegrees(sensor, stand))
+        camera = CameraSource(applicationContext, stand, { vision?.wants() == true }) { frame, sensor ->
+            vision?.submit(frame, rotationDegrees(sensor, stand))
         }.also { it.start() }
+    }
+
+    /** Следит, чтобы камера, распознавание и гироскоп не умирали молча. */
+    private fun watchdog() {
+        val now = SystemClock.elapsedRealtime()
+        if (lastTick != 0L && now - lastTick > 5000) {
+            Journal.add(this, "система замораживала приложение на ${(now - lastTick) / 1000} с")
+        }
+        lastTick = now
+        val c = camera
+        if (c != null && now - c.lastFrame > 4000 && now - cameraRestarted > 8000) {
+            Journal.add(this, "камера молчит (${c.status}), открываю заново")
+            cameraRestarted = now
+            startCamera()
+        }
+        if (vision?.stuck() == true) {
+            Journal.add(this, "распознавание зависло, перезапускаю")
+            vision = newVision()
+        }
+        val seen = vision?.seen ?: ""
+        if (seen.startsWith("ошибка") && seen != lastProblem) {
+            lastProblem = seen
+            Journal.add(this, seen)
+        }
+        if (sensorTime != 0L && now - sensorTime > 3000) {
+            Journal.add(this, "гироскоп замолчал, подключаю заново")
+            sensorTime = now
+            val sm = getSystemService(SensorManager::class.java)
+            sm.unregisterListener(this)
+            sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)?.let {
+                sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+            }
+        }
     }
 
     private fun pose(rx: Float, ry: Float, rz: Float, ux: Float, uy: Float, uz: Float,
@@ -144,6 +186,7 @@ class TrackerService : Service(), SensorEventListener {
     }
 
     override fun onSensorChanged(e: SensorEvent) {
+        sensorTime = SystemClock.elapsedRealtime()
         val r = FloatArray(9)
         SensorManager.getRotationMatrixFromVector(r, e.values)
         val rotation = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).rotation
@@ -188,6 +231,7 @@ class TrackerService : Service(), SensorEventListener {
         override fun run() {
             val (src, p) = current()
             val s = server ?: return
+            watchdog()
             // цифры на значке показывают, жив ли поворот в самом приложении
             val turn = if (p == null) "нет данных" else String.format(Locale.US, "%s %d° %d°",
                 if (src == "arcore") "ARCore" else "гироскоп",
@@ -207,6 +251,8 @@ class TrackerService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         handler.removeCallbacks(refresh)
+        getSharedPreferences("s", MODE_PRIVATE).edit().putBoolean("running", false).apply()
+        Journal.add(this, "стоп")
         getSystemService(SensorManager::class.java).unregisterListener(this)
         server?.stop()
         server = null

@@ -65,6 +65,9 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
         return now - lastStart >= max(interval, cost * 2)
     }
 
+    /** Распознавание зависло и само уже не вернётся. */
+    fun stuck() = busy.get() && SystemClock.elapsedRealtime() - lastStart > 8000
+
     /** Кусок JSON (начинается с запятой) или пусто, если данные устарели. */
     fun json() = if (SystemClock.elapsedRealtime() - resultTime < 400) result else ""
 
@@ -201,7 +204,13 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
                 return sqrt(dx * dx + dy * dy + dz * dz)
             }
             // глубина по размеру ладони: берём размер, который меньше искажён поворотом
-            val perMeter = max(px(5, 17) / 0.072f, px(0, 9) / 0.095f).coerceAtLeast(1f)
+            var onScreen = 0f
+            var real = 0f
+            for ((a, b) in listOf(0 to 5, 0 to 9, 0 to 17, 5 to 17)) {
+                onScreen += px(a, b)
+                real += hypot(wl[a].x() - wl[b].x(), wl[a].y() - wl[b].y())
+            }
+            val perMeter = (onScreen / real.coerceAtLeast(0.01f)).coerceAtLeast(1f)
             val depth = (f.focal / perMeter).coerceIn(0.15f, 1.0f)
             val x = (p[9].x() - 0.5f) * w / f.focal * depth
             val y = -(p[9].y() - 0.5f) * h / f.focal * depth
@@ -214,7 +223,19 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
             if (written++ > 0) out.append(',')
             out.append("{\"s\":").append(if (left) -1 else 1)
                 .append(",\"x\":").append(num(x)).append(",\"y\":").append(num(y)).append(",\"z\":").append(num(-depth))
-                .append(",\"g\":").append(if (grip[side]) 1 else 0).append('}')
+                .append(",\"g\":").append(if (grip[side]) 1 else 0)
+            // куда смотрят пальцы (d) и в какую сторону большой палец (t): x вправо, y вверх, z назад
+            fun direction(name: String, from: Int, to: Int) {
+                val dx = wl[to].x() - wl[from].x()
+                val dy = wl[from].y() - wl[to].y()
+                val dz = wl[from].z() - wl[to].z()
+                val len = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-4f)
+                out.append(",\"").append(name).append("\":[").append(num(dx / len)).append(',')
+                    .append(num(dy / len)).append(',').append(num(dz / len)).append(']')
+            }
+            direction("d", 0, 9)
+            direction("t", 17, 5)
+            out.append('}')
         }
         for (side in 0..1) if (!present[side]) streak[side] = 0
         publish(out.append(']').toString())

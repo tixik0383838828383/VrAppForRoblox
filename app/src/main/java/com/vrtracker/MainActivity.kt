@@ -77,6 +77,9 @@ class MainActivity : Activity() {
         restartButton({
             if (prefs.getBoolean("swap", false)) "Руки: поменяны местами" else "Руки: обычные"
         }) { prefs.edit().putBoolean("swap", !prefs.getBoolean("swap", false)).apply() }
+        button("Не усыплять приложение (важно)") {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }
         status = TextView(this).apply { textSize = 16f; setPadding(0, 32, 0, 32) }
         box.addView(status)
         box.addView(TextView(this).apply {
@@ -110,7 +113,7 @@ class MainActivity : Activity() {
 
     private val refresh = object : Runnable {
         override fun run() {
-            status.text = TrackerService.status
+            status.text = TrackerService.status + "\n\nЖурнал:\n" + Journal.read(this@MainActivity)
             handler.postDelayed(this, 500)
         }
     }
