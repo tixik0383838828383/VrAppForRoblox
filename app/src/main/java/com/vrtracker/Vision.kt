@@ -51,26 +51,18 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
     @Volatile var rate = ""
         private set
     private val power = ctx.getSystemService(PowerManager::class.java)
-    @Volatile private var emptySince = 0L
-    private var interval = 80L
     private var lastX = floatArrayOf(-1f, -1f)
     private var lastSeenAt = LongArray(2)
 
     @Volatile var heat = ""
         private set
 
-    /** Пора ли брать кадр. Греется телефон или рук не видно: берём реже. */
+    /** Пора ли брать кадр. Частота всегда та, что выбрана: нагрев только показывается. */
     fun wants(): Boolean {
         if (closed || busy.get()) return false
-        val now = SystemClock.elapsedRealtime()
-        var interval = baseInterval
         val thermal = if (Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else 0
-        if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) { interval *= 3; heat = " · перегрев" }
-        else if (thermal >= PowerManager.THERMAL_STATUS_MODERATE) { interval *= 2; heat = " · греется" }
-        else heat = ""
-        if (emptySince != 0L && now - emptySince > 3000) interval = max(interval, 300L)
-        this.interval = interval
-        return now >= due
+        heat = if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) " · телефон горячий" else ""
+        return SystemClock.elapsedRealtime() >= due
     }
 
     /** Распознавание зависло и само уже не вернётся. */
@@ -83,7 +75,7 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
         if (!wants() || !busy.compareAndSet(false, true)) return
         lastStart = SystemClock.elapsedRealtime()
         // по расписанию, а не «не раньше чем через»: иначе из-за шага камеры выходит меньше заданного
-        due = max(due + interval, lastStart - interval / 2)
+        due = max(due + baseInterval, lastStart - baseInterval / 2)
         worker.execute {
             try {
                 val image = BitmapImageBuilder(upright(f, rotation)).build()
@@ -148,7 +140,6 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
             .setNumPoses(1)
             .build()).also { pose = it }
         val r = model.detectForVideo(image, SystemClock.uptimeMillis())
-        emptySince = if (r.worldLandmarks().isEmpty()) emptySince.takeIf { it != 0L } ?: SystemClock.elapsedRealtime() else 0L
         if (r.worldLandmarks().isEmpty()) {
             seen = "человека не видно"
             return
@@ -190,7 +181,6 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
         val found = r.landmarks().size
         seen = "рук: $found"
         val now = SystemClock.elapsedRealtime()
-        emptySince = if (found == 0) emptySince.takeIf { it != 0L } ?: now else 0L
         val w = if (rotation % 180 == 0) f.w else f.h
         val h = if (rotation % 180 == 0) f.h else f.w
         val order = (0 until found).sortedBy { r.landmarks()[it][0].x() }
