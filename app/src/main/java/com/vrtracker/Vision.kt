@@ -14,6 +14,7 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -187,6 +188,7 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
         val out = StringBuilder(",\"hands\":[")
         var written = 0
         val present = BooleanArray(2)
+        val turns = StringBuilder()
         for ((n, i) in order.withIndex()) {
             val p = r.landmarks()[i]
             val wl = r.worldLandmarks()[i]
@@ -241,9 +243,13 @@ class Vision(private val ctx: Context, private val body: Boolean, private val ca
             }
             direction("d", 0, 9)
             direction("t", 17, 5)
+            // угол большого пальца на экране: видно, что поворот кисти распознаётся
+            val turn = Math.toDegrees(atan2((wl[5].x() - wl[17].x()).toDouble(), (wl[17].y() - wl[5].y()).toDouble()))
+            turns.append(if (left) " Л " else " П ").append(turn.roundToInt()).append('°')
             out.append('}')
         }
         for (side in 0..1) if (!present[side]) streak[side] = 0
+        seen = "рук: $found$turns"
         publish(out.append(']').toString())
     }
 }

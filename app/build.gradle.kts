@@ -11,8 +11,8 @@ android {
         applicationId = "com.vrtracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.7"
+        versionCode = 8
+        versionName = "0.8"
         ndk { abiFilters += "arm64-v8a" }
     }
     // постоянный debug-ключ, чтобы новые сборки ставились поверх старых
